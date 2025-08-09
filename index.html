@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>역사 빙고 게임(학생용) – 새 UI + 팝업</title>
+  <!-- Tailwind CSS: 별도 빌드 없이 CDN으로 스타일 적용 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-50 py-8">
+
+  <!-- ========================= 헤더 ========================= -->
+  <div class="max-w-5xl mx-auto bg-amber-100 rounded-2xl shadow p-6 relative">
+    <h1 class="text-3xl font-extrabold text-center text-gray-900 tracking-tight mb-3">
+      역사 빙고 게임(학생용)
+    </h1>
+    <p class="text-center text-gray-700 mb-2">-선생님이 게시한 단어 뜻을 보고 해당 항목을 찾아 클릭하세요-</p>
+    <div class="absolute right-4 top-4">
+      <span class="bg-amber-400 text-white font-black px-3 py-1 rounded-xl shadow">BINGO!</span>
+    </div>
+  </div>
+
+  <!-- ========================= 본문 ========================= -->
+  <div class="max-w-5xl mx-auto mt-6 space-y-6">
+
+    <!-- 1) 학생 정보: 닉네임, 빙고판 크기 -->
+    <!--    ⤷ 교사용이 보낸 문제를 학생 개별 타깃으로 보여주기 위해 nickname이 중요합니다 -->
+    <div class="rounded-xl shadow overflow-hidden border-4 border-emerald-400">
+      <div class="px-4 py-2 bg-emerald-600 text-white font-bold">학생 정보</div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-3 bg-white">
+        <!-- 기존 로직과 호환되는 id 값 유지 -->
+        <input id="nickname" class="w-full border rounded-md px-3 py-2" placeholder="닉네임 입력">
+        <input id="boardSize" type="number" min="3" max="5" class="w-full border rounded-md px-3 py-2" placeholder="빙고판 크기 (3~5)">
+      </div>
+    </div>
+
+    <!-- 2) 빙고판 생성 / 리셋 -->
+    <!--    ⤷ UI만 새로 입혔고 기능은 기존 generateBoard(), reset 동일 동작 -->
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+      <div class="md:col-span-10 bg-indigo-700 rounded-2xl shadow flex items-center justify-between pl-4 pr-4 h-12">
+        <div class="text-white font-bold">빙고판 생성</div>
+        <button onclick="generateBoard()" class="px-4 py-2 bg-indigo-800 text-white rounded-lg font-semibold shadow hover:bg-indigo-900">만들기</button>
+      </div>
+      <div class="md:col-span-2 flex">
+        <button id="resetBtn" class="w-full bg-red-600 text-white font-extrabold rounded-xl shadow hover:bg-red-700">리 셋</button>
+      </div>
+    </div>
+
+    <!-- 3) 선생님이 게시한 문제(뜻) 표시 영역 -->
+    <!--    ⤷ currentQuestion 실시간 수신 시, 대상(targets)에 포함된 닉네임에게만 표시 -->
+    <div id="definitionArea" class="max-w-5xl mx-auto border-4 border-slate-300 text-slate-700 rounded-full px-6 py-3 bg-white shadow-sm"></div>
+
+    <!-- 4) 빙고판 + 빙고 줄 카운트 -->
+    <div class="bg-white rounded-2xl shadow p-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-lg">🟩 빙고판</h3>
+        <div class="text-sm text-gray-600">완성된 빙고: <span id="bingoCount" class="font-bold">0</span> 줄</div>
+      </div>
+      <!-- grid-template-columns는 JS에서 보드 크기에 맞춰 설정 -->
+      <div id="bingoBoard" class="grid gap-2 mt-3"></div>
+    </div>
+
+    <!-- 5) 승자 텍스트(보조) -->
+    <div id="victoryMsg" class="text-center text-xl font-bold text-rose-600"></div>
+  </div>
+
+  <!-- ========================= 승리 팝업 모달 ========================= -->
+  <!--  ⤷ winner 값이 생기면 모든 기기(교사/학생)에서 자동으로 뜸. 닫으면 게임 계속 진행 가능 -->
+  <div id="winnerModal" class="fixed inset-0 hidden items-center justify-center z-50">
+    <!-- 바깥 클릭 영역 -->
+    <div class="absolute inset-0 bg-black/50" data-close="1"></div>
+    <div class="relative bg-white rounded-2xl shadow-xl p-6 max-w-md w-[90%]">
+      <h3 class="text-2xl font-extrabold text-center mb-2">🎉 빙고 승리!</h3>
+      <p id="winnerText" class="text-center text-gray-700 mb-4"></p>
+      <div class="flex justify-center gap-3">
+        <button id="winnerOk" class="px-5 py-2 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================= 기능 스크립트 ========================= -->
+  <script type="module">
+    /* ---------- Firebase SDK 로딩 ---------- */
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.1/firebase-app.js";
+    import { getDatabase, ref, set, onValue, get } from "https://www.gstatic.com/firebasejs/10.12.1/firebase-database.js";
+
+    /* ---------- Firebase 설정 (교사용과 동일하게 입력) ---------- */
+    const firebaseConfig = {
+      /* 예시:
+      apiKey: "…",
+      authDomain: "…",
+      databaseURL: "…",
+      projectId: "…",
+      storageBucket: "…",
+      messagingSenderId: "…",
+      appId: "…"
+      */
+    };
+    const app = initializeApp(firebaseConfig);
+    const db  = getDatabase(app);
+
+    /* ---------- 모달(팝업) 유틸리티 ---------- */
+    // 중복 팝업 방지용 마지막 표시 승자 이름 저장
+    let lastWinnerShown = null;
+
+    function showWinnerModal(name){
+      if (!name || lastWinnerShown === name) return; // 동일 승자 반복 방지
+      lastWinnerShown = name;
+      const modal = document.getElementById('winnerModal');
+      const text  = document.getElementById('winnerText');
+      text.textContent = `${name}이/가 승리하였습니다. 축하합니다.`; // 요구 메시지
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function hideWinnerModal(){
+      const modal = document.getElementById('winnerModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    // 팝업 닫기 트리거: 확인 버튼, 바깥 영역, ESC
+    document.getElementById('winnerOk').addEventListener('click', hideWinnerModal);
+    document.querySelector('#winnerModal [data-close]').addEventListener('click', hideWinnerModal);
+    window.addEventListener('keydown', (e)=>{ if(e.key === 'Escape') hideWinnerModal(); });
+
+    /* ---------- 상태 변수(기존 로직 유지) ---------- */
+    let boardSizeVal      = 0;           // 빙고판 한 변의 길이
+    let correctWord       = "";          // 현재 정답 단어 (선생님이 게시)
+    let answeredQuestions = new Set();   // 중복 답변 방지
+    let boardWords        = [];          // 학생이 입력한 단어 목록
+    let nicknameVal       = "";          // 학생 닉네임
+
+    /* ---------- 빙고판 생성(기존 generateBoard 로직 유지) ---------- */
+    window.generateBoard = () => {
+      // 1) 입력값 읽기
+      nicknameVal   = document.getElementById("nickname").value.trim();
+      boardSizeVal  = parseInt(document.getElementById("boardSize").value);
+
+      if (!nicknameVal || !boardSizeVal) {
+        alert("닉네임과 크기를 모두 입력해주세요.");
+        return;
+      }
+
+      // 2) 빙고판 초기화
+      boardWords = [];
+      const board = document.getElementById("bingoBoard");
+      board.innerHTML = "";
+
+      // 3) CSS 그리드 컬럼 수를 보드 크기에 맞춰 설정
+      board.style.gridTemplateColumns = `repeat(${boardSizeVal}, minmax(0,1fr))`;
+
+      // 4) 칸 채우기: 간단히 prompt로 단어 수집(원본 호환)
+      for (let i = 0; i < boardSizeVal * boardSizeVal; i++) {
+        const word = prompt(`${i + 1}번째 단어 입력:`) || "";
+        boardWords.push(word);
+
+        const cell = document.createElement("button");
+        // UI 스타일: 클릭 시 하이라이트가 잘 보이도록 설정
+        cell.className = "p-3 bg-yellow-100 rounded text-center font-semibold hover:bg-yellow-200 transition";
+        cell.innerText = word;
+
+        // 칸 클릭 처리
+        cell.addEventListener("click", () => handleClick(cell, word));
+        board.appendChild(cell);
+      }
+
+      // 5) 빙고 카운터 초기화
+      document.getElementById("bingoCount").textContent = "0";
+    };
+
+    /* ---------- 칸 클릭: 정답 판별 / 시각 효과 / 빙고 갱신 ---------- */
+    function handleClick(cell, word) {
+      // 정답 미게시 or 이미 체크된 칸 or 문제 이미 처리되면 무시
+      if (!correctWord || cell.classList.contains("ring-4")) return;
+      if (answeredQuestions.has(correctWord)) return;
+
+      if (word === correctWord) {
+        // 정답: 링/배경 컬러로 하이라이트
+        cell.classList.add("ring-4","ring-amber-400","bg-yellow-300");
+        updateBingoCount();
+      } else {
+        // 오답: 잠시 빨간색으로 깜박였다 원복
+        cell.classList.add("bg-rose-500","text-white");
+        setTimeout(() => cell.classList.remove("bg-rose-500","text-white"), 600);
+      }
+      answeredQuestions.add(correctWord);
+    }
+
+    /* ---------- 빙고 줄 수 계산 + DB에 기록 + 승리 조건 체크 ---------- */
+    function updateBingoCount() {
+      const board = document.getElementById("bingoBoard");
+      const cells = Array.from(board.children);
+      let count = 0;
+
+      // 가로/세로 줄 확인
+      for (let i = 0; i < boardSizeVal; i++) {
+        // 가로 i행
+        if ([...Array(boardSizeVal).keys()].every(j => cells[i * boardSizeVal + j].classList.contains("ring-4"))) count++;
+        // 세로 i열
+        if ([...Array(boardSizeVal).keys()].every(j => cells[j * boardSizeVal + i].classList.contains("ring-4"))) count++;
+      }
+      // 대각선 2개
+      if ([...Array(boardSizeVal).keys()].every(i => cells[i * boardSizeVal + i].classList.contains("ring-4"))) count++;
+      if ([...Array(boardSizeVal).keys()].every(i => cells[i * boardSizeVal + (boardSizeVal - 1 - i)].classList.contains("ring-4"))) count++;
+
+      // 화면 표시
+      document.getElementById("bingoCount").textContent = String(count);
+
+      // 진행 상황 기록 (교사용 화면의 집계용)
+      if (nicknameVal) set(ref(db, `bingoProgress/${nicknameVal}`), count);
+
+      // 승리 조건 달성 시 winner에 내 닉네임 기록 → 전체 기기 팝업 뜸
+      get(ref(db, "victoryGoal")).then(snap => {
+        if (snap.exists()) {
+          const goal = Number(snap.val());
+          if (count >= goal && nicknameVal) {
+            set(ref(db, "winner"), nicknameVal);
+          }
+        }
+      });
+    }
+
+    /* ---------- 선생님 문제(뜻) 실시간 수신 ---------- */
+    onValue(ref(db, "currentQuestion"), snapshot => {
+      const data = snapshot.val();
+      // 대상자(targets)에 내가 포함되어 있을 때만 정답/뜻 노출
+      if (!data || !data.definition || !nicknameVal || !Array.isArray(data.targets) || !data.targets.includes(nicknameVal)) return;
+
+      correctWord = data.word;
+
+      // 안내 배너 스타일 + 텍스트 업데이트
+      const el = document.getElementById("definitionArea");
+      el.className = "max-w-5xl mx-auto border-4 border-indigo-400 text-indigo-700 rounded-full px-6 py-3 bg-white shadow-sm";
+      el.textContent = `📘 단어 뜻: ${data.definition}`;
+    });
+
+    /* ---------- 승자 실시간 구독: 텍스트 + 팝업 표시 ---------- */
+    onValue(ref(db, "winner"), snapshot => {
+      const winner = snapshot.val();
+      const el = document.getElementById("victoryMsg");
+      if (winner) {
+        el.textContent = `🎉 ${winner}가 빙고게임에서 승리했습니다!`;
+        showWinnerModal(winner); // 팝업 띄우기
+      } else {
+        el.textContent = "";
+        lastWinnerShown = null; // 다음 승리 시 다시 팝업
+      }
+    });
+
+    /* ---------- 리셋(내 화면만 초기화) ---------- */
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      nicknameVal       = "";
+      boardSizeVal      = 0;
+      boardWords        = [];
+      answeredQuestions = new Set();
+
+      document.getElementById("nickname").value       = "";
+      document.getElementById("boardSize").value      = "";
+      document.getElementById("definitionArea").className = "max-w-5xl mx-auto border-4 border-slate-300 text-slate-700 rounded-full px-6 py-3 bg-white shadow-sm";
+      document.getElementById("definitionArea").textContent = "";
+      document.getElementById("bingoCount").textContent = "0";
+      document.getElementById("victoryMsg").textContent = "";
+      document.getElementById("bingoBoard").innerHTML  = "";
+
+      lastWinnerShown = null; // 팝업 중복 방지 초기화
+      hideWinnerModal();
+    });
+  </script>
+</body>
+</html>
